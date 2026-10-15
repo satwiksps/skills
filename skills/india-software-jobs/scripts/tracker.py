@@ -13,13 +13,14 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 SKILL = Path(__file__).resolve().parents[1]
 IST = timezone(timedelta(hours=5, minutes=30))
 HEADER = "| Applied | Match | Company | Role / ID | Apply link |\n| --- | --- | --- | --- | --- |\n"
 DATE = re.compile(r"^## (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) IST$", re.M)
-LINK = re.compile(r"\[[^\]]*\]\((https?://[^\s)]+)\)")
+LINK = re.compile(r"\[(?:\\.|[^\]\\])*\]\((https?://[^\s)]+)\)")
+DISCOVERY_FORMAT = "%Y-%m-%d %H:%M"
 
 
 def atomic(path: Path, text: str) -> None:
@@ -49,14 +50,16 @@ def locked(root: Path) -> Iterator[None]:
 
 def canonical(url: str) -> str:
     parts = urlsplit(url)
-    if parts.scheme not in {"https", "http"} or not parts.hostname or parts.username:
+    if parts.scheme not in {"https", "http"} or not parts.hostname or parts.username is not None:
         raise ValueError("Expected a public job/source HTTP(S) URL without credentials")
     query = [(k, v) for k, v in parse_qsl(parts.query) if not k.lower().startswith("utm_")]
+    # Use the same Markdown-safe path for comparisons, audit aliases and stored links.
+    path = quote(parts.path.rstrip("/"), safe="/%:@!$&'*+,;=-._~")
     return urlunsplit(
         (
             parts.scheme.lower(),
             parts.netloc.lower(),
-            parts.path.rstrip("/"),
+            path,
             urlencode(sorted(query)),
             "",
         )
@@ -166,8 +169,10 @@ def apply(root: Path, payload: dict[str, Any]) -> dict[str, int]:
     """Apply a reviewed batch. Audit is write-ahead; retries deduplicate against Markdown."""
     additions = payload.get("add", [])
     changes = payload.get("status", [])
-    discovery = payload.get("discovery", datetime.now(IST).strftime("%Y-%m-%d %H:%M"))
-    datetime.strptime(discovery, "%Y-%m-%d %H:%M")
+    discovery = payload.get("discovery", datetime.now(IST).strftime(DISCOVERY_FORMAT))
+    if not isinstance(discovery, str) or not DATE.fullmatch(f"## {discovery} IST"):
+        raise ValueError("Discovery must use YYYY-MM-DD HH:MM")
+    datetime.strptime(discovery, DISCOVERY_FORMAT)
     counts = {"new_jobs": 0, "new_internships": 0, "duplicates": 0, "closed": 0, "reopened": 0}
     with locked(root):
         original = read_lists(root)
@@ -221,7 +226,7 @@ def apply(root: Path, payload: dict[str, Any]) -> dict[str, int]:
                     raise ValueError("Invalid match components")
                 total = sum(score.values())
                 if item.get("evidence_level") == "alert_only" and total > 60:
-                    raise ValueError("Alert-only fit is capped at60")
+                    raise ValueError("Alert-only fit is capped at 60")
                 provisional = (
                     item.get("provisional", True) or item.get("evidence_level") == "alert_only"
                 )
@@ -229,8 +234,7 @@ def apply(root: Path, payload: dict[str, Any]) -> dict[str, int]:
             label = item.get("link_label", "Apply")
             if item.get("exact_link", False) is not True and "unverified" not in label.lower():
                 raise ValueError("An uncertain link needs an explicit unverified label")
-            target = url.replace("(", "%28").replace(")", "%29").replace("|", "%7C")
-            line = f"| [ ] | {match} | {company} | {role} | [{cell(label)}]({target}) |\n"
+            line = f"| [ ] | {match} | {company} | {role} | [{cell(label)}]({url}) |\n"
             text = updated[kind]
             heading = f"## {discovery} IST\n"
             marker = heading + "\n" + HEADER

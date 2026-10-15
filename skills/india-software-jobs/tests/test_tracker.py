@@ -84,6 +84,28 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(result["duplicates"], 1)
         self.assertEqual(len(tracker.rows(self.text())), 1)
 
+    def test_markdown_links_round_trip_for_deduplication_and_status(self) -> None:
+        for index, (path, label) in enumerate(
+            [("dev(ops)|1", "Apply"), ("dev/2", "Apply [employer]"), ("dev team/3", "Apply")]
+        ):
+            url = f"https://example.com/{path}"
+            with self.subTest(url=url, label=label):
+                self.add(job(role=f"Role {index}", url=url, link_label=label))
+                duplicate = self.add(job(role=f"Mirrored title {index}", url=url))
+                self.assertEqual(duplicate["duplicates"], 1)
+                result = self.status("closed", "employer_closed_notice", url=url)
+                self.assertEqual(result["closed"], 1)
+
+    def test_link_with_empty_username_still_rejects_credentials(self) -> None:
+        with self.assertRaisesRegex(ValueError, "credentials"):
+            self.add(job(url="https://:example@example.com/job"))
+
+    def test_noncanonical_discovery_cannot_create_an_unrecognized_section(self) -> None:
+        before = self.text()
+        with self.assertRaises(ValueError):
+            self.add(job(), discovery="2026-9-5 9:30")
+        self.assertEqual(self.text(), before)
+
     def test_generic_portal_does_not_collapse_distinct_roles(self) -> None:
         common = dict(
             url="https://example.com/careers",
