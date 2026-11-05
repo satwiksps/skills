@@ -38,7 +38,9 @@ python scripts/workspace.py init --root /path/to/resumes --base tex/Main.tex
 python scripts/workspace.py scan --root /path/to/resumes
 ```
 
-`--base` may name a `.tex` or `.pdf` inside the workspace. Omit it only for an unfinished setup. Re-running `init` preserves saved preferences, projects, skills, context, and the chosen base. Changing the base explicitly requires `--replace-base`; use it only when the user has selected a replacement. Relative paths resolve from the resume root, not the shell directory.
+`--base` may name a `.tex` or `.pdf` inside the workspace. Choose a file the inventory can scan. It skips hidden directories, `node_modules`, `__pycache__`, `venv`, `tmp`, `build`, and symlinks. Relative paths resolve from the resume root. Omit the base only for an unfinished setup.
+
+Re-running `init` preserves saved preferences, projects, skills, context, and the chosen base. Changing the base explicitly requires `--replace-base`. Use it only when the user has selected a replacement.
 
 The helper remembers the selected folder in `~/.config/resume-helper/workspaces.json`; `RESUME_HELPER_HOME` can select a different registry directory. It never stores resume contents there. Read/write permissions still come from the host.
 

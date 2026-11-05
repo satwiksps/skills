@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -15,6 +16,21 @@ from typing import Any
 STATE = ".resume-helper"
 VERSION = 1
 SKIP = {"node_modules", "__pycache__", "venv", "tmp", "build"}
+
+
+def excluded_directory(name: str) -> bool:
+    return name.startswith(".") or name in SKIP
+
+
+def valid_digest(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def resume_path(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    path = Path(value)
+    return not path.anchor and ".." not in path.parts and path.suffix.lower() in {".tex", ".pdf"}
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -73,8 +89,10 @@ def read_profile(root: Path) -> dict[str, Any]:
     profile = read_json(inside(root, f"{STATE}/profile.json"))
     if "baseline" not in profile or "baseline_sha256" not in profile:
         raise ValueError("Profile is missing baseline fields; do not reset it")
-    if profile.get("baseline") is not None and not isinstance(profile["baseline"], str):
-        raise ValueError("Profile baseline must be a relative path or null")
+    baseline, checksum = profile["baseline"], profile["baseline_sha256"]
+    if baseline is not None or checksum is not None:
+        if not resume_path(baseline) or not valid_digest(checksum):
+            raise ValueError("Invalid profile baseline path or hash; do not reset it")
     for field, expected in (("preferences", dict), ("skills", list), ("projects", list)):
         if not isinstance(profile.get(field), expected):
             raise ValueError(f"Invalid profile field: {field}")
@@ -137,6 +155,8 @@ def initialize(root: Path, base: str | None = None, replace_base: bool = False) 
         if not candidate.is_file() or candidate.suffix.lower() not in {".tex", ".pdf"}:
             raise ValueError("Base must be an existing .tex or .pdf file")
         selected = candidate.relative_to(root).as_posix()
+        if any(excluded_directory(name) for name in Path(selected).parts[:-1]):
+            raise ValueError("Base is in a directory excluded from the resume inventory")
         if profile and profile.get("baseline") not in (None, selected) and not replace_base:
             raise ValueError(
                 "Base already selected; use --replace-base only for an explicit change"
@@ -189,17 +209,30 @@ def initialize(root: Path, base: str | None = None, replace_base: bool = False) 
     return {"root": str(root), "profile": profile, "registry": str(registry_path())}
 
 
+def previous_hashes(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    entries = read_json(path).get("files")
+    if not isinstance(entries, list):
+        raise ValueError("Invalid inventory; preserve it and resolve the error first")
+    hashes: dict[str, str] = {}
+    for item in entries:
+        if (
+            not isinstance(item, dict)
+            or not resume_path(item.get("path"))
+            or not valid_digest(item.get("sha256"))
+            or item["path"] in hashes
+        ):
+            raise ValueError("Invalid inventory entry; preserve it and resolve the error first")
+        hashes[item["path"]] = item["sha256"]
+    return hashes
+
+
 def scan(root: Path) -> dict[str, Any]:
     root = root.expanduser().resolve()
     profile = read_profile(root)
     inventory_path = inside(root, f"{STATE}/inventory.json")
-    previous = read_json(inventory_path) if inventory_path.exists() else {}
-    old_entries = previous.get("files", [])
-    if not isinstance(old_entries, list) or not all(
-        isinstance(item, dict) and isinstance(item.get("path"), str) for item in old_entries
-    ):
-        raise ValueError("Invalid inventory; preserve it and resolve the error first")
-    old = {item["path"]: item.get("sha256") for item in old_entries}
+    old = previous_hashes(inventory_path)
     files: list[dict[str, Any]] = []
     errors: list[str] = []
 
@@ -211,8 +244,7 @@ def scan(root: Path) -> dict[str, Any]:
         directories[:] = sorted(
             name
             for name in directories
-            if not name.startswith(".")
-            and name not in SKIP
+            if not excluded_directory(name)
             and not (parent_path / name).is_symlink()
             and (parent_path / name).resolve().is_relative_to(root)
         )

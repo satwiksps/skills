@@ -104,6 +104,46 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(workspace.locate(cwd=self.root / "tex"), self.root.resolve())
         self.assertEqual(workspace.locate(str(other), cwd=self.root), other.resolve())
 
+    def test_excluded_file_cannot_be_selected_as_a_baseline(self) -> None:
+        for folder in ("build", ".cache", "tex/tmp"):
+            with self.subTest(folder=folder):
+                path = self.root / folder / "base.tex"
+                path.parent.mkdir(parents=True)
+                path.write_text("Generated copy", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "excluded"):
+                    workspace.initialize(self.root, path.relative_to(self.root).as_posix())
+                self.assertFalse((self.root / workspace.STATE).exists())
+
+    def test_invalid_inventory_is_preserved(self) -> None:
+        workspace.initialize(self.root, "main.tex")
+        path = self.root / workspace.STATE / "inventory.json"
+        entry = workspace.scan(self.root)["files"][0]
+        for fields in ({}, {"files": [{"path": "main.tex"}]}, {"files": [entry, entry]}):
+            with self.subTest(fields=fields):
+                workspace.write_json(path, {"schema_version": 1, **fields})
+                before = path.read_bytes()
+                with self.assertRaisesRegex(ValueError, "inventory"):
+                    workspace.scan(self.root)
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_saved_baseline_must_be_relative_and_paired_with_a_hash(self) -> None:
+        workspace.initialize(self.root, "main.tex")
+        profile = workspace.read_profile(self.root)
+        path = self.root / workspace.STATE / "profile.json"
+        for changes in (
+            {"baseline": str(self.base)},
+            {"baseline": "../other.tex"},
+            {"baseline": None},
+            {"baseline_sha256": None},
+            {"baseline_sha256": "not a hash"},
+        ):
+            with self.subTest(changes=changes):
+                workspace.write_json(path, {**profile, **changes})
+                before = path.read_bytes()
+                with self.assertRaises(ValueError):
+                    workspace.initialize(self.root)
+                self.assertEqual(path.read_bytes(), before)
+
     def test_missing_remembered_folder_does_not_fall_back(self) -> None:
         workspace.initialize(self.root, "main.tex")
         self.root.rename(self.home / "moved")
