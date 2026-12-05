@@ -7,7 +7,7 @@ Thank you for improving these skills. Contributions should make a workflow more 
 1. Open or find an issue describing the observed problem.
 2. Keep the change focused on one concern.
 3. Add or update a regression test when behavior changes.
-4. Run `python tools/check.py` from the repository root.
+4. With Git and Python 3.11 or newer available, install the same tools as CI in a virtual environment with `python -m pip install -r requirements-dev.txt`. Run `python tools/check.py` from the repository root.
 5. Review the staged diff for private inputs, credentials, local paths, placeholders, and unsupported claims.
 
 Do not commit `idea.md`, `plan.md`, approved-plan snapshots, private fixtures, credentials, generated caches, or output copied from a private project.

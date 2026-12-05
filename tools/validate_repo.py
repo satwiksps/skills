@@ -77,7 +77,11 @@ def contains_local_path(text: str) -> bool:
 
 
 def load_yaml(path: Path, text: str) -> dict[str, Any]:
-    value: object = yaml.safe_load(text)
+    try:
+        value: object = yaml.safe_load(text)
+    except yaml.YAMLError:
+        # Parser exceptions can include the source line, including private input.
+        raise ValueError(f"{path.relative_to(ROOT)} contains invalid YAML") from None
     if not isinstance(value, dict):
         raise ValueError(f"{path.relative_to(ROOT)} must contain a YAML mapping")
     return cast(dict[str, Any], value)
@@ -102,7 +106,7 @@ def normalized_license(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").rstrip() + "\n"
 
 
-def validate_skill(skill: Path, root_license: str) -> list[str]:
+def validate_skill(skill: Path, root_license: str | None) -> list[str]:
     issues: list[str] = []
     skill_file = skill / "SKILL.md"
     try:
@@ -134,7 +138,11 @@ def validate_skill(skill: Path, root_license: str) -> list[str]:
             issues.append(str(error))
 
     apache_asset = skill / "assets" / "APACHE-2.0.txt"
-    if apache_asset.is_file() and normalized_license(apache_asset) != root_license:
+    if (
+        root_license is not None
+        and apache_asset.is_file()
+        and normalized_license(apache_asset) != root_license
+    ):
         issues.append(f"{apache_asset.relative_to(ROOT)} differs from the repository LICENSE")
     if not (skill / "tests").is_dir():
         issues.append(f"{skill.relative_to(ROOT)} has no tests directory")
@@ -157,7 +165,8 @@ def repository_issues() -> list[str]:
             continue
         if not path.is_file():
             continue
-        if path.name.casefold() in PRIVATE_FILENAMES:
+        filename = path.name.casefold()
+        if filename in PRIVATE_FILENAMES or re.search(r"(?:^|-)approved-plan-snapshot\.", filename):
             issues.append(f"Private planning filename is present: {relative}")
         if path.suffix.casefold() not in TEXT_SUFFIXES:
             continue
@@ -170,7 +179,8 @@ def repository_issues() -> list[str]:
         if contains_local_path(text):
             issues.append(f"Local machine path is present: {relative}")
 
-    root_license = normalized_license(ROOT / "LICENSE")
+    license_path = ROOT / "LICENSE"
+    root_license = normalized_license(license_path) if license_path.is_file() else None
     skills = sorted(
         (path for path in SKILLS.iterdir() if path.is_dir()), key=lambda path: path.name
     )

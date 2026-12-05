@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +15,17 @@ SKILLS = ROOT / "skills"
 def run(*arguments: str, cwd: Path = ROOT) -> None:
     command = [sys.executable, *arguments]
     print(f"+ {' '.join(command)}", flush=True)
-    subprocess.run(command, cwd=cwd, check=True)
+    try:
+        subprocess.run(command, cwd=cwd, check=True)
+    except subprocess.CalledProcessError as error:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            location = cwd.relative_to(ROOT).as_posix()
+            print(
+                f"::error::python {' '.join(arguments)} failed in {location} "
+                f"(exit {error.returncode})",
+                flush=True,
+            )
+        raise
 
 
 def skill_directories() -> list[Path]:
@@ -29,10 +40,11 @@ def main() -> int:
     if not skills:
         raise RuntimeError("No skills were found")
 
-    run(str(ROOT / "tools" / "validate_repo.py"))
+    run("tools/validate_repo.py")
     run("-m", "ruff", "format", "--check", ".")
     run("-m", "ruff", "check", "--no-cache", ".")
-    run("-m", "mypy", "--strict", "--no-incremental", str(ROOT / "tools"))
+    run("-m", "mypy", "--strict", "--no-incremental", "tools")
+    run("-m", "unittest", "discover", "-s", "tools", "-v")
 
     for skill in skills:
         python_targets = [
