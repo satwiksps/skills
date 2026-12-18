@@ -34,6 +34,37 @@ from tests.support import (
     write_text,
 )
 
+sys.path.insert(0, str(RELEASE_SCRIPT.parent))
+import audit_release_state
+
+
+class ManifestVersionTests(unittest.TestCase):
+    def test_dotnet_version_priority_ignores_document_order_and_namespace(self) -> None:
+        fields = ["VersionPrefix", "Version", "PackageVersion"]
+        elements = ""
+        for index, name in enumerate(fields, 1):
+            elements += f"<{name}>{index}.0.0</{name}>"
+            text = (
+                f'<Project xmlns="urn:msbuild"><PropertyGroup>{elements}</PropertyGroup></Project>'
+            )
+            for filename in ("App.csproj", "Directory.Build.props"):
+                with self.subTest(filename=filename, preferred=name):
+                    self.assertEqual(
+                        audit_release_state.manifest_version(filename, text), f"{index}.0.0"
+                    )
+
+    def test_invalid_manifest_shapes_are_validation_errors(self) -> None:
+        for name, text in (
+            ("package.json", "[]"),
+            ("Cargo.toml", "package = 1"),
+            ("pyproject.toml", "project = []"),
+            ("pyproject.toml", "tool.poetry = false"),
+        ):
+            with self.subTest(name=name, text=text), self.assertRaises(ValueError):
+                audit_release_state.manifest_version(name, text)
+        with self.assertRaises(ValueError):
+            audit_release_state.selected_metadata_version("package/package.json", b"null")
+
 
 class AuditReleaseStateTests(unittest.TestCase):
     def setUp(self) -> None:

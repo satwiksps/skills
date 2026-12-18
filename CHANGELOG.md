@@ -12,6 +12,13 @@ The format follows Keep a Changelog, and releases use Semantic Versioning for th
 - The original project-bullets workflow, measurement references, helpers, and tests bundled unchanged behind the `project-bullets` mode.
 - Workspace persistence tests, module integrity checks, and concise cross-agent usage documentation.
 
+### Fixed
+
+- Resolve a lint failure in .NET version detection with Ruff 0.17.7 and report the failing command in GitHub Actions.
+- Report malformed package metadata, invalid skill YAML, missing licenses, and private plan snapshots during validation.
+- Keep job links with Markdown punctuation or spaces usable for duplicate detection and status updates. Reject discovery times that would create unrecognized sections.
+- Preserve malformed resume inventory and profile data for repair. Reject new baseline selections in directories the inventory skips.
+
 ## [0.2.0] - 2026-09-25
 
 ### Added

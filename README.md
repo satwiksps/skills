@@ -117,7 +117,7 @@ The shared skill format works across all three agents. Host tools, permissions, 
 
 ## Why trust these skills?
 
-The first skill includes a suite of 90 unit and adversarial tests for its deterministic audit tooling. Its checks cover private planning data, transformed content, Git history, authored prose, archive structure, release metadata, legal files, artifact staging, signing contracts, and clean-checkout behavior.
+The `build-open-source-software` tests cover private planning data, transformed content, Git history, authored prose, archive structure, release metadata, legal files, artifact staging, signing contracts, and clean-checkout behavior.
 
 These tests validate the bundled deterministic tooling and repository package. They are not a host-level end-to-end test matrix for every agent UI.
 

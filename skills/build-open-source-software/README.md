@@ -60,7 +60,7 @@ The skill never asks for passwords, private keys, API keys, recovery codes, or l
 
 ## Evidence and limits
 
-The deterministic audit tooling has 90 unit and adversarial tests. Run them from this directory:
+Run the unit and adversarial tests for the audit scripts from this directory.
 
 ```console
 python -m unittest discover -s tests -v

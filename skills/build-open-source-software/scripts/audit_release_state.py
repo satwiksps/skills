@@ -1860,9 +1860,10 @@ def nuspec_version(text: str, name: str) -> str:
 
 def package_json_version(text: str, name: str) -> str:
     try:
-        value = json.loads(text).get("version")
+        metadata = json.loads(text)
     except json.JSONDecodeError as error:
         raise ValueError(f"npm metadata is invalid JSON: {name}: {error}") from error
+    value = metadata.get("version") if isinstance(metadata, dict) else None
     if not isinstance(value, str):
         raise ValueError(f"npm metadata has no string version: {name}")
     return value
@@ -1989,24 +1990,28 @@ def tree_directory_exists(repo: Path, ref: str, relative: str) -> bool:
     return result.returncode == 0 and relative in result.stdout.splitlines()
 
 
+def toml_table(parent: dict[str, Any], key: str) -> dict[str, Any]:
+    table = parent.get(key, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"Expected a TOML table for {key}")
+    return table
+
+
 def manifest_version(path_name: str, text: str) -> str:
     path = Path(path_name)
     name = path.name.casefold()
     if name == "package.json":
-        value = json.loads(text).get("version")
-        if not isinstance(value, str):
-            raise ValueError("package.json has no string version")
-        return value
+        return package_json_version(text, path_name)
     if name in {"pyproject.toml", "cargo.toml"}:
         if toml_parser is None:
             raise ValueError("Python 3.11 or the tomli package is required to parse TOML")
         data = toml_parser.loads(text)
         if name == "pyproject.toml":
-            value = data.get("project", {}).get("version")
+            value = toml_table(data, "project").get("version")
             if value is None:
-                value = data.get("tool", {}).get("poetry", {}).get("version")
+                value = toml_table(toml_table(data, "tool"), "poetry").get("version")
         else:
-            value = data.get("package", {}).get("version")
+            value = toml_table(data, "package").get("version")
         if not isinstance(value, str):
             raise ValueError(f"{path.name} has no supported version field")
         return value
@@ -2015,10 +2020,10 @@ def manifest_version(path_name: str, text: str) -> str:
             root = ElementTree.fromstring(text)
         except ElementTree.ParseError as error:
             raise ValueError(f"{path.name} is not valid XML: {error}") from error
-        for field in ("PackageVersion", "Version", "VersionPrefix"):
+        for version_field in ("PackageVersion", "Version", "VersionPrefix"):
             for element in root.iter():
                 local_name = element.tag.rsplit("}", 1)[-1]
-                if local_name == field and element.text:
+                if local_name == version_field and element.text:
                     return element.text.strip()
         raise ValueError(f"{path.name} has no package version field")
     if path.suffix.casefold() == ".gemspec":
