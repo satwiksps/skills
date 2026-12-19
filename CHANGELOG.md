@@ -15,6 +15,7 @@ The format follows Keep a Changelog, and releases use Semantic Versioning for th
 ### Fixed
 
 - Resolve a lint failure in .NET version detection with Ruff 0.17.7 and report the failing command in GitHub Actions.
+- Compare consistent file timestamps in Windows audits on Python 3.12 and later. Exercise Windows with Python 3.13 in CI.
 - Report malformed package metadata, invalid skill YAML, missing licenses, and private plan snapshots during validation.
 - Keep job links with Markdown punctuation or spaces usable for duplicate detection and status updates. Reject discovery times that would create unrecognized sections.
 - Preserve malformed resume inventory and profile data for repair. Reject new baseline selections in directories the inventory skips.

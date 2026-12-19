@@ -214,13 +214,25 @@ def git_environment() -> dict[str, str]:
 
 
 def executable_identity(metadata: os.stat_result) -> tuple[int, int, int, int, int]:
+    # Windows lstat and fstat can disagree about ctime on Python 3.12+.
+    # Compare creation times there and retain metadata change times on POSIX.
+    timestamp = metadata.st_ctime_ns
+    if os.name == "nt":
+        timestamp = getattr(metadata, "st_birthtime_ns", timestamp)
     return (
         metadata.st_dev,
         metadata.st_ino,
         metadata.st_size,
         metadata.st_mtime_ns,
-        metadata.st_ctime_ns,
+        timestamp,
     )
+
+
+def same_open_file(first: os.stat_result, last: os.stat_result) -> bool:
+    # Two fstat calls on the same handle can also compare the raw change time.
+    return first.st_ctime_ns == last.st_ctime_ns and executable_identity(
+        first
+    ) == executable_identity(last)
 
 
 def verify_trusted_program(
@@ -235,12 +247,16 @@ def verify_trusted_program(
     digest = hashlib.sha256()
     before = executable_identity(metadata)
     with program.open("rb") as handle:
-        opened = executable_identity(os.fstat(handle.fileno()))
+        opened = os.fstat(handle.fileno())
         for block in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(block)
-        after_open = executable_identity(os.fstat(handle.fileno()))
+        after_open = os.fstat(handle.fileno())
     after_path = executable_identity(program.lstat())
-    if before != opened or opened != after_open or after_open != after_path:
+    if (
+        before != executable_identity(opened)
+        or not same_open_file(opened, after_open)
+        or before != after_path
+    ):
         raise RuntimeError(f"approved {label} changed while its SHA-256 was verified")
     if digest.hexdigest() != approved_sha256:
         raise RuntimeError(f"approved {label} SHA-256 does not match")
@@ -359,7 +375,7 @@ def read_plain_git_control_file(path: Path, maximum_bytes: int) -> bytes:
     after_path = path.lstat()
     if (
         len(data) > maximum_bytes
-        or executable_identity(opened) != executable_identity(after_open)
+        or not same_open_file(opened, after_open)
         or executable_identity(opened) != executable_identity(after_path)
     ):
         raise RuntimeError("Git control file changed during inspection")
@@ -828,7 +844,7 @@ def private_input_set_digest(paths: list[Path]) -> str:
                 content_digest.update(block)
             after_open = os.fstat(handle.fileno())
         after_path = path.lstat()
-        if executable_identity(opened) != executable_identity(after_open) or executable_identity(
+        if not same_open_file(opened, after_open) or executable_identity(
             opened
         ) != executable_identity(after_path):
             raise RuntimeError("a private inventory item changed while hashing")
@@ -2210,7 +2226,7 @@ def regular_worktree_blob_digest(path: Path, repo: Path, object_format: str) -> 
     after_path = path.lstat()
     if (
         observed_size != opened.st_size
-        or executable_identity(opened) != executable_identity(after_open)
+        or not same_open_file(opened, after_open)
         or executable_identity(opened) != executable_identity(after_path)
     ):
         raise RuntimeError("Tracked worktree entry changed while it was read")
