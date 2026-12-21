@@ -134,13 +134,25 @@ def path_is_within(path: Path, directory: Path) -> bool:
 
 
 def executable_identity(metadata: os.stat_result) -> tuple[int, int, int, int, int]:
+    # Windows lstat and fstat can disagree about ctime on Python 3.12+.
+    # Compare creation times there and retain metadata change times on POSIX.
+    timestamp = metadata.st_ctime_ns
+    if os.name == "nt":
+        timestamp = getattr(metadata, "st_birthtime_ns", timestamp)
     return (
         metadata.st_dev,
         metadata.st_ino,
         metadata.st_size,
         metadata.st_mtime_ns,
-        metadata.st_ctime_ns,
+        timestamp,
     )
+
+
+def same_open_file(first: os.stat_result, last: os.stat_result) -> bool:
+    # Two fstat calls on the same handle can also compare the raw change time.
+    return first.st_ctime_ns == last.st_ctime_ns and executable_identity(
+        first
+    ) == executable_identity(last)
 
 
 def resolve_git_program(value: Path, approved_sha256: str) -> TrustedGit:
@@ -162,14 +174,18 @@ def resolve_git_program(value: Path, approved_sha256: str) -> TrustedGit:
     try:
         before = executable_identity(program.lstat())
         with program.open("rb") as handle:
-            opened = executable_identity(os.fstat(handle.fileno()))
+            opened = os.fstat(handle.fileno())
             while chunk := handle.read(1_048_576):
                 digest.update(chunk)
-            after_open = executable_identity(os.fstat(handle.fileno()))
+            after_open = os.fstat(handle.fileno())
         after_path = executable_identity(program.lstat())
     except OSError as error:
         raise GuardError("Could not hash --git-program safely") from error
-    if before != opened or opened != after_open or after_open != after_path:
+    if (
+        before != executable_identity(opened)
+        or not same_open_file(opened, after_open)
+        or before != after_path
+    ):
         raise GuardError("--git-program changed while its SHA-256 was being verified")
     actual_sha256 = digest.hexdigest()
     if actual_sha256 != approved_sha256.casefold():
@@ -260,7 +276,7 @@ def read_plain_git_control_file(path: Path, maximum_bytes: int) -> bytes:
     after_path = path.lstat()
     if (
         len(data) > maximum_bytes
-        or executable_identity(opened) != executable_identity(after_open)
+        or not same_open_file(opened, after_open)
         or executable_identity(opened) != executable_identity(after_path)
     ):
         raise GuardError("Git control file changed during inspection")
@@ -513,7 +529,7 @@ def private_input_set_digest(paths: list[Path]) -> str:
                 content_digest.update(block)
             after_open = os.fstat(handle.fileno())
         after_path = path.lstat()
-        if executable_identity(opened) != executable_identity(after_open) or executable_identity(
+        if not same_open_file(opened, after_open) or executable_identity(
             opened
         ) != executable_identity(after_path):
             raise GuardError("A private inventory item changed while hashing")

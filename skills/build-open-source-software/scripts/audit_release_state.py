@@ -214,13 +214,25 @@ def git_environment() -> dict[str, str]:
 
 
 def executable_identity(metadata: os.stat_result) -> tuple[int, int, int, int, int]:
+    # Windows lstat and fstat can disagree about ctime on Python 3.12+.
+    # Compare creation times there and retain metadata change times on POSIX.
+    timestamp = metadata.st_ctime_ns
+    if os.name == "nt":
+        timestamp = getattr(metadata, "st_birthtime_ns", timestamp)
     return (
         metadata.st_dev,
         metadata.st_ino,
         metadata.st_size,
         metadata.st_mtime_ns,
-        metadata.st_ctime_ns,
+        timestamp,
     )
+
+
+def same_open_file(first: os.stat_result, last: os.stat_result) -> bool:
+    # Two fstat calls on the same handle can also compare the raw change time.
+    return first.st_ctime_ns == last.st_ctime_ns and executable_identity(
+        first
+    ) == executable_identity(last)
 
 
 def verify_trusted_program(
@@ -235,12 +247,16 @@ def verify_trusted_program(
     digest = hashlib.sha256()
     before = executable_identity(metadata)
     with program.open("rb") as handle:
-        opened = executable_identity(os.fstat(handle.fileno()))
+        opened = os.fstat(handle.fileno())
         for block in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(block)
-        after_open = executable_identity(os.fstat(handle.fileno()))
+        after_open = os.fstat(handle.fileno())
     after_path = executable_identity(program.lstat())
-    if before != opened or opened != after_open or after_open != after_path:
+    if (
+        before != executable_identity(opened)
+        or not same_open_file(opened, after_open)
+        or before != after_path
+    ):
         raise RuntimeError(f"approved {label} changed while its SHA-256 was verified")
     if digest.hexdigest() != approved_sha256:
         raise RuntimeError(f"approved {label} SHA-256 does not match")
@@ -359,7 +375,7 @@ def read_plain_git_control_file(path: Path, maximum_bytes: int) -> bytes:
     after_path = path.lstat()
     if (
         len(data) > maximum_bytes
-        or executable_identity(opened) != executable_identity(after_open)
+        or not same_open_file(opened, after_open)
         or executable_identity(opened) != executable_identity(after_path)
     ):
         raise RuntimeError("Git control file changed during inspection")
@@ -828,7 +844,7 @@ def private_input_set_digest(paths: list[Path]) -> str:
                 content_digest.update(block)
             after_open = os.fstat(handle.fileno())
         after_path = path.lstat()
-        if executable_identity(opened) != executable_identity(after_open) or executable_identity(
+        if not same_open_file(opened, after_open) or executable_identity(
             opened
         ) != executable_identity(after_path):
             raise RuntimeError("a private inventory item changed while hashing")
@@ -1860,9 +1876,10 @@ def nuspec_version(text: str, name: str) -> str:
 
 def package_json_version(text: str, name: str) -> str:
     try:
-        value = json.loads(text).get("version")
+        metadata = json.loads(text)
     except json.JSONDecodeError as error:
         raise ValueError(f"npm metadata is invalid JSON: {name}: {error}") from error
+    value = metadata.get("version") if isinstance(metadata, dict) else None
     if not isinstance(value, str):
         raise ValueError(f"npm metadata has no string version: {name}")
     return value
@@ -1989,24 +2006,28 @@ def tree_directory_exists(repo: Path, ref: str, relative: str) -> bool:
     return result.returncode == 0 and relative in result.stdout.splitlines()
 
 
+def toml_table(parent: dict[str, Any], key: str) -> dict[str, Any]:
+    table = parent.get(key, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"Expected a TOML table for {key}")
+    return table
+
+
 def manifest_version(path_name: str, text: str) -> str:
     path = Path(path_name)
     name = path.name.casefold()
     if name == "package.json":
-        value = json.loads(text).get("version")
-        if not isinstance(value, str):
-            raise ValueError("package.json has no string version")
-        return value
+        return package_json_version(text, path_name)
     if name in {"pyproject.toml", "cargo.toml"}:
         if toml_parser is None:
             raise ValueError("Python 3.11 or the tomli package is required to parse TOML")
         data = toml_parser.loads(text)
         if name == "pyproject.toml":
-            value = data.get("project", {}).get("version")
+            value = toml_table(data, "project").get("version")
             if value is None:
-                value = data.get("tool", {}).get("poetry", {}).get("version")
+                value = toml_table(toml_table(data, "tool"), "poetry").get("version")
         else:
-            value = data.get("package", {}).get("version")
+            value = toml_table(data, "package").get("version")
         if not isinstance(value, str):
             raise ValueError(f"{path.name} has no supported version field")
         return value
@@ -2015,10 +2036,10 @@ def manifest_version(path_name: str, text: str) -> str:
             root = ElementTree.fromstring(text)
         except ElementTree.ParseError as error:
             raise ValueError(f"{path.name} is not valid XML: {error}") from error
-        for field in ("PackageVersion", "Version", "VersionPrefix"):
+        for version_field in ("PackageVersion", "Version", "VersionPrefix"):
             for element in root.iter():
                 local_name = element.tag.rsplit("}", 1)[-1]
-                if local_name == field and element.text:
+                if local_name == version_field and element.text:
                     return element.text.strip()
         raise ValueError(f"{path.name} has no package version field")
     if path.suffix.casefold() == ".gemspec":
@@ -2205,7 +2226,7 @@ def regular_worktree_blob_digest(path: Path, repo: Path, object_format: str) -> 
     after_path = path.lstat()
     if (
         observed_size != opened.st_size
-        or executable_identity(opened) != executable_identity(after_open)
+        or not same_open_file(opened, after_open)
         or executable_identity(opened) != executable_identity(after_path)
     ):
         raise RuntimeError("Tracked worktree entry changed while it was read")
